@@ -14,6 +14,8 @@ export type ModuleMeta = {
   entity: string
   desc: string
   fields: string[]
+  /** 由系统维护的字段：展示与导出可见，但登记表单不采集、登记时不取用户输入。 */
+  managedFields?: string[]
   statuses: string[]
   actions: string[]
   actionTargets: Record<string, string>

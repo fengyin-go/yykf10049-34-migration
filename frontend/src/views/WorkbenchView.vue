@@ -60,6 +60,15 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="supplementState[Number(row.id)]?.needed"
+              class="link"
+              type="button"
+              :data-testid="`supplement-${row.id}`"
+              @click="openSupplement(row)"
+            >
+              补认来源
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -73,7 +82,7 @@
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
-        <label v-for="field in meta.fields" :key="field" class="create-field">
+        <label v-for="field in createFields" :key="field" class="create-field">
           <span>{{ field }}</span>
           <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="meta.fields.slice(0, 3).includes(field)" />
         </label>
@@ -84,6 +93,26 @@
           </button>
         </div>
       </form>
+    </div>
+
+    <div v-if="supplementRow" class="modal-backdrop" data-testid="supplement-modal">
+      <div class="modal">
+        <h3>补认{{ meta.entity }}来源</h3>
+        <p class="supplement-legacy">
+          原引用编号「{{ supplementCurrent.legacyRef || '—' }}」将保留可查，请选定对应的实物身份。
+        </p>
+        <label v-for="cand in supplementCurrent.candidates" :key="cand.sid" class="supplement-option">
+          <input v-model="supplementSid" type="radio" name="supplement-sid" :value="cand.sid" :data-testid="`supplement-option-${cand.sid}`" />
+          <span>{{ cand.sid }}（样品编号 {{ cand.code }}，行号 {{ cand.rowId }}）</span>
+        </label>
+        <p v-if="!supplementCurrent.candidates.length" class="supplement-legacy">暂无可补认的样品实物，请先在样品登记中登记。</p>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="closeSupplement">取消</button>
+          <button class="btn primary" data-testid="submit-supplement" type="button" :disabled="!supplementSid || supplementing" @click="submitSupplement">
+            {{ supplementing ? '提交中…' : '确认补认' }}
+          </button>
+        </div>
+      </div>
     </div>
 
     <footer class="page-foot">
@@ -97,12 +126,15 @@
 import { computed, onMounted, ref } from 'vue'
 
 import {
+  applySupplement,
   createEntry,
   downloadEntries,
   listEntries,
   moduleMeta,
   runAction as applyAction,
+  supplementOptions,
 } from '@/api/local-service'
+import type { SupplementOptions } from '@/data/identity'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -112,9 +144,15 @@ const total = ref(0)
 const errorMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
+const createFields = meta.fields.filter((field) => !(meta.managedFields ?? []).includes(field))
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const supplementState = ref<Record<number, SupplementOptions>>({})
+const supplementRow = ref<EntryRow | null>(null)
+const supplementCurrent = ref<SupplementOptions>({ needed: false, legacyRef: '', state: null, candidates: [] })
+const supplementSid = ref('')
+const supplementing = ref(false)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -145,7 +183,7 @@ async function exportRows() {
 }
 
 function openCreate() {
-  createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
+  createValues.value = Object.fromEntries(createFields.map((field) => [field, '']))
   errorMessage.value = ''
   showCreate.value = true
 }
@@ -176,6 +214,37 @@ async function runAction(action: string, row: EntryRow) {
   }
 }
 
+async function openSupplement(row: EntryRow) {
+  errorMessage.value = ''
+  try {
+    supplementCurrent.value = await supplementOptions(meta.key, Number(row.id))
+    supplementSid.value = ''
+    supplementRow.value = row
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '补认候选读取失败'
+  }
+}
+
+function closeSupplement() {
+  supplementRow.value = null
+}
+
+async function submitSupplement() {
+  if (!supplementRow.value || !supplementSid.value) return
+  supplementing.value = true
+  errorMessage.value = ''
+  try {
+    const result = await applySupplement(meta.key, Number(supplementRow.value.id), supplementSid.value)
+    if (!result.ok) throw new Error(result.message)
+    supplementRow.value = null
+    await reload()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '补认失败'
+  } finally {
+    supplementing.value = false
+  }
+}
+
 let requestNumber = 0
 async function reload() {
   const current = ++requestNumber
@@ -185,6 +254,12 @@ async function reload() {
     if (current !== requestNumber) return
     rows.value = payload.items
     total.value = payload.total
+    const state: Record<number, SupplementOptions> = {}
+    for (const row of payload.items) {
+      state[Number(row.id)] = await supplementOptions(meta.key, Number(row.id))
+    }
+    if (current !== requestNumber) return
+    supplementState.value = state
   } catch (error) {
     if (current === requestNumber) errorMessage.value = error instanceof Error ? error.message : '业务列表读取失败'
   }

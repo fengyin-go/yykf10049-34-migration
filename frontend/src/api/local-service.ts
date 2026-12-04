@@ -1,3 +1,4 @@
+import { migrateToV2, type SupplementOptions } from '@/data/identity'
 import { MODULE_BY_KEY } from '@/data/modules'
 import { allRows, listRows, resetRows, saveRows } from '@/data/local-store'
 import type { ActionResult, EntryRow, ModuleMeta, OverviewResult, PageResult } from '@/data/types'
@@ -5,6 +6,11 @@ import { domainFor } from '@/domain'
 
 // 会写进数据的「往回走」动作：命中就把这条记录标成异常态，看板上能一眼看出来。
 const NEGATIVE_ACTIONS = ['撤回', '撤销', '作废', '拒绝', '驳回', '停用', '忽略', '下线', '回滚']
+
+// v1 -> v2 样品身份映射迁移：幂等，任何读写入口先确保存量数据已挂上实物身份。
+function ensureV2(): void {
+  migrateToV2()
+}
 
 export function moduleMeta(key: string): ModuleMeta {
   const meta = MODULE_BY_KEY.get(key)
@@ -25,32 +31,41 @@ export function filterRows(rows: EntryRow[], filters: Record<string, string>): E
 }
 
 export function listEntries(key: string, filters: Record<string, string> = {}): PageResult {
+  ensureV2()
   const matched = filterRows(listRows(key), filters)
   return { items: matched, total: matched.length, page: 1, size: matched.length }
 }
 
 export function createEntry(key: string, values: Record<string, string>): ActionResult {
+  ensureV2()
   const meta = moduleMeta(key)
-  const missing = domainFor(key).validate(values)
+  const domain = domainFor(key)
+  const missing = domain.validate(values)
   if (missing.length) {
     return { ok: false, message: `缺少必填字段：${missing.join('、')}` }
   }
   const rows = listRows(key)
   const id = Math.max(0, ...rows.map((row) => Number(row.id) || 0)) + 1
+  const managed = new Set(meta.managedFields ?? [])
   const entry: EntryRow = {
     id,
-    ...Object.fromEntries(meta.fields.map((field) => [field, values[field]?.trim() ?? ''])),
+    ...Object.fromEntries(
+      meta.fields.filter((field) => !managed.has(field)).map((field) => [field, values[field]?.trim() ?? '']),
+    ),
     status: meta.statuses[0],
     pending: true,
     abnormal: false,
   }
+  domain.onCreate?.(entry)
   saveRows(key, [...rows, entry])
   return { ok: true, message: `${meta.entity}已登记` }
 }
 
 export function runAction(key: string, id: number, action: string): ActionResult {
+  ensureV2()
   const meta = moduleMeta(key)
-  const target = domainFor(key).actionTarget(action)
+  const domain = domainFor(key)
+  const target = domain.actionTarget(action)
   if (!target) {
     return { ok: false, message: `${meta.entity}没有登记「${action}」这个动作` }
   }
@@ -58,6 +73,10 @@ export function runAction(key: string, id: number, action: string): ActionResult
   const index = rows.findIndex((row) => Number(row.id) === id)
   if (index < 0) {
     return { ok: false, message: `没有找到编号为 ${id} 的${meta.entity}` }
+  }
+  const blocked = domain.beforeAction?.({ key, row: rows[index], action })
+  if (blocked && blocked.ok === false) {
+    return { ok: false, message: blocked.message ?? `${meta.entity}不能执行「${action}」` }
   }
   const hold = meta.hold
   if (hold && action === hold.action) {
@@ -76,11 +95,34 @@ export function runAction(key: string, id: number, action: string): ActionResult
   const next = [...rows]
   next[index] = updated
   saveRows(key, next)
+  domain.afterAction?.({ key, row: updated, action })
   return { ok: true, message: `${meta.entity}已${action}，当前状态「${target}」` }
+}
+
+/** 补认弹窗所需的候选实物；模块没有补认能力时返回 needed=false。 */
+export function supplementOptions(key: string, rowId: number): SupplementOptions {
+  ensureV2()
+  const domain = domainFor(key)
+  if (!domain.supplementOptions) {
+    return { needed: false, legacyRef: '', state: null, candidates: [] }
+  }
+  return domain.supplementOptions(rowId)
+}
+
+/** 提交补认：把来源未确定的平行样挂到选定的实物身份上（仅一次机会）。 */
+export function applySupplement(key: string, rowId: number, sid: string): ActionResult {
+  ensureV2()
+  const meta = moduleMeta(key)
+  const domain = domainFor(key)
+  if (!domain.applySupplement) {
+    return { ok: false, message: `${meta.entity}不支持补认` }
+  }
+  return domain.applySupplement(rowId, sid)
 }
 
 export function resetModule(key: string): PageResult {
   resetRows(key)
+  ensureV2()
   return listEntries(key)
 }
 
@@ -94,6 +136,7 @@ export function exportEntries(
   key: string,
   filters: Record<string, string> = {},
 ): { filename: string; content: string } {
+  ensureV2()
   const meta = moduleMeta(key)
   const header = ['id', ...meta.fields, 'status']
   const lines = [header.map(csvCell).join(',')]
@@ -117,6 +160,7 @@ export function downloadEntries(key: string, filters: Record<string, string> = {
 }
 
 export function loadOverview(): OverviewResult {
+  ensureV2()
   const rows = allRows()
   const modules = [...MODULE_BY_KEY.values()].map((meta) => {
     const entries = rows[meta.key] ?? []

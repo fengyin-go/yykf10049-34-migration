@@ -76,6 +76,18 @@ export const SEED_ROWS: Record<string, EntryRow[]> = {
       "采集重量": "样品登记样例3",
       "负责人": "样品登记样例3",
       "附注": "样品登记样例3"
+    },
+    {
+      "id": 4,
+      "status": "草稿",
+      "pending": true,
+      "abnormal": false,
+      "样品编号": "SAMPLE-0001",
+      "样品类型": "样品登记样例4",
+      "采集深度": "样品登记样例4",
+      "采集重量": "样品登记样例4",
+      "负责人": "样品登记样例4",
+      "附注": "样品登记样例4"
     }
   ],
   "bag": [
@@ -541,7 +553,7 @@ export const SEED_ROWS: Record<string, EntryRow[]> = {
       "pending": true,
       "abnormal": false,
       "平行编号": "DUPL-0001",
-      "原始样品": "平行样品样例1",
+      "原始样品": "SAMPLE-0001",
       "采样比例": "平行样品样例1",
       "用途说明": "平行样品样例1",
       "负责人": "平行样品样例1",
@@ -553,7 +565,7 @@ export const SEED_ROWS: Record<string, EntryRow[]> = {
       "pending": true,
       "abnormal": true,
       "平行编号": "DUPL-0002",
-      "原始样品": "平行样品样例2",
+      "原始样品": "SAMPLE-0002",
       "采样比例": "平行样品样例2",
       "用途说明": "平行样品样例2",
       "负责人": "平行样品样例2",
@@ -565,7 +577,7 @@ export const SEED_ROWS: Record<string, EntryRow[]> = {
       "pending": false,
       "abnormal": false,
       "平行编号": "DUPL-0003",
-      "原始样品": "平行样品样例3",
+      "原始样品": "SAMPLE-0003",
       "采样比例": "平行样品样例3",
       "用途说明": "平行样品样例3",
       "负责人": "平行样品样例3",
